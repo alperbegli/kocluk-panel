@@ -66,6 +66,17 @@ input,select{padding:10px;border:1px solid var(--line);border-radius:10px;backgr
 .nw label{flex:1 1 160px}
 .wk button[disabled]{opacity:.35;cursor:default}
 .dl label{font-size:12px}
+.full{margin-top:20px}
+.prs{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.pr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"n c" "b b";gap:4px 8px;text-align:left;border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:10px 12px;min-height:44px}
+.pr[aria-pressed=true]{border-color:var(--btn);box-shadow:inset 0 0 0 1px var(--btn)}
+.pn{grid-area:n;font-weight:600;font-size:14px}.pc{grid-area:c;font-size:13px;color:var(--mut)}
+.pb{grid-area:b;display:flex;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+.pb i{display:block;height:100%;background:var(--ok)}.pb i.dv{background:var(--warn)}
+.topics li{flex-wrap:wrap}
+.tf{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;flex:2 1 420px}
+.tf input{padding:6px 8px;min-height:38px;font-size:14px}
+@media(max-width:700px){.tf{grid-template-columns:repeat(2,minmax(0,1fr));order:3;flex-basis:100%}}
 .live{font-size:14px;color:var(--mut);align-self:end;padding-bottom:12px}
 .tasks{list-style:none;margin:0;padding:0}
 .tasks li{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
@@ -166,7 +177,7 @@ function toast(t){const el=$("toast");el.textContent=t;el.hidden=false;clearTime
 if(!SUPABASE_URL||!SUPABASE_ANON_KEY||!window.supabase){$("setup").hidden=false;return}
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 
-const S={me:null,role:null,students:[],sel:null,week:null,end:null,weekFor:null,periods:[],pi:null,kind:"TYT",exams:[],tasks:[],hours:{},members:[]};
+const S={me:null,role:null,students:[],sel:null,week:null,end:null,weekFor:null,periods:[],pi:null,kind:"TYT",topics:[],tders:null,exams:[],tasks:[],hours:{},members:[]};
 const cur=()=>S.students.find(s=>s.id===S.sel);
 const canEdit=()=>S.role==="koc"||S.role==="ogr";
 
@@ -205,14 +216,15 @@ async function loadStudent(){
     S.weekFor=S.sel}
   setRange();
   const id=S.sel,end=S.end;
-  const [ex,tk,hr,mem]=await Promise.all([
+  const [ex,tk,hr,mem,tp]=await Promise.all([
     q(sb.from("exams").select("*").eq("student_id",id).order("date")),
     q(sb.from("tasks").select("*").eq("student_id",id).gte("week_start",S.week).lte("week_start",end).order("week_start").order("created_at")),
     q(sb.from("hours").select("*").eq("student_id",id).gte("day",S.week).lte("day",end)),
-    S.role==="koc"?q(sb.from("members").select("*").eq("student_id",id)):Promise.resolve([])
+    S.role==="koc"?q(sb.from("members").select("*").eq("student_id",id)):Promise.resolve([]),
+    q(sb.from("topics").select("*").eq("student_id",id).order("sort"))
   ]);
   if(id!==S.sel)return;
-  S.exams=ex;S.tasks=tk;S.members=mem;S.hours={};hr.forEach(h=>S.hours[h.day]=+h.hours);
+  S.exams=ex;S.tasks=tk;S.members=mem;S.topics=tp;if(!tp.some(x=>x.ders===S.tders))S.tders=(tp.find(x=>x.durum===1)||tp[0])?.ders||null;S.hours={};hr.forEach(h=>S.hours[h.day]=+h.hours);
   render();
 }
 
@@ -226,7 +238,7 @@ function renderTabs(){
 }
 function render(){
   const s=cur(),koc=S.role==="koc";
-  $("app").innerHTML=`<div class="grid"><div class="col">${examCard(s)}${taskCard()}</div><div class="col">${hourCard()}${koc?memberCard(s):""}</div></div>`;
+  $("app").innerHTML=`<div class="grid"><div class="col">${examCard(s)}${taskCard()}</div><div class="col">${hourCard()}${koc?memberCard(s):""}</div></div>${topicCard()}`;
   draw();
 }
 function examCard(s){
@@ -286,6 +298,25 @@ function memberCard(s){
    <label>Ad<input id="s_n" required value="${esc(s.name)}"></label><label>Sınıf / alan<input id="s_c" value="${esc(s.cls||"")}"></label><label>Başlangıç<input id="s_s" value="${esc(s.since||"")}"></label><label>Hafta hangi gün başlar<select id="s_w">${[1,2,3,4,5,6,0].map(i=>`<option value="${i}" ${(s.week_day??1)===i?"selected":""}>${["Pazar","Pazartesi","Salı","Çarşamba","Perşembe","Cuma","Cumartesi"][i]}</option>`).join("")}</select></label>
    <button class="btn" style="align-self:end">Kaydet</button><button type="button" class="btn light" id="delStu" style="align-self:end">Öğrenciyi sil</button></form></details></section>`;
 }
+const KST=["Başlamadı","Devam","Bitti"];
+function topicCard(){
+  const T=S.topics,koc=S.role==="koc";
+  if(!T.length)return `<section class="card full"><h2>Konu takibi</h2>${koc?`<p class="sub">Bu öğrenci için konu listesi yok.</p><button class="btn" id="loadTpl">EA konu listesini yükle</button>`:`<p class="empty">Henüz konu listesi eklenmedi.</p>`}</section>`;
+  const D=[...new Set(T.map(x=>x.ders))],done=T.filter(x=>x.durum===2).length;
+  const bars=D.map(d=>{const a=T.filter(x=>x.ders===d),b=a.filter(x=>x.durum===2).length,c=a.filter(x=>x.durum===1).length;
+    return `<button class="pr" data-tders="${esc(d)}" aria-pressed="${d===S.tders}"><span class="pn">${esc(d)}</span><span class="pb"><i style="width:${b/a.length*100}%"></i><i class="dv" style="width:${c/a.length*100}%"></i></span><span class="pc">${b}/${a.length}</span></button>`}).join("");
+  const rows=T.filter(x=>x.ders===S.tders).map(x=>`<li>
+    <div class="tk"><b>${esc(x.konu)}</b><span>${x.soru!=null?"≈"+f(+x.soru)+" soru":""}${!koc&&x.kaynak?" · "+esc(x.kaynak):""}${!koc&&x.t1?" · 1. tekrar: "+esc(x.t1):""}${!koc&&x.t2?" · 2. tekrar: "+esc(x.t2):""}${!koc&&x.note?" · "+esc(x.note):""}</span></div>
+    ${koc?`<div class="tf"><input data-tid="${esc(x.id)}" data-tf="kaynak" value="${esc(x.kaynak)}" placeholder="Kaynak" aria-label="Kaynak"><input data-tid="${esc(x.id)}" data-tf="t1" value="${esc(x.t1)}" placeholder="1. tekrar" aria-label="1. tekrar"><input data-tid="${esc(x.id)}" data-tf="t2" value="${esc(x.t2)}" placeholder="2. tekrar" aria-label="2. tekrar"><input data-tid="${esc(x.id)}" data-tf="note" value="${esc(x.note)}" placeholder="Not" aria-label="Not"></div>`:""}
+    <button class="st s${x.durum}" data-tst="${esc(x.id)}" ${S.role==="veli"?"disabled":""}>${KST[x.durum]}</button>${koc?`<button class="x" data-deltop="${esc(x.id)}" aria-label="Konuyu sil">×</button>`:""}</li>`).join("");
+  return `<section class="card full"><h2>Konu takibi · %${Math.round(done/T.length*100)} bitti</h2><p class="sub">${done}/${T.length} konu bitti · ${T.filter(x=>x.durum===1).length} konu devam ediyor. Derse dokunarak konularını aç.</p>
+  <div class="prs">${bars}</div>
+  <h2 style="font-size:19px;margin:18px 0 4px">${esc(S.tders)}</h2>
+  <ul class="tasks topics">${rows}</ul>
+  ${koc?`<form id="kf" class="add" style="grid-template-columns:minmax(0,1fr) auto"><input id="k_k" placeholder="${esc(S.tders)} dersine konu ekle" required aria-label="Yeni konu"><button class="btn">Ekle</button></form>`:""}
+  ${S.role==="ogr"?`<p class="sub" style="margin-top:12px">Konuyu bitirdikçe durumunu güncelle.</p>`:""}</section>`;
+}
+const TPL=[["TYT Türkçe","Sözcükte Anlam",3],["TYT Türkçe","Cümlede Anlam",3],["TYT Türkçe","Paragraf",23],["TYT Türkçe","Ses Bilgisi",1],["TYT Türkçe","Yazım Kuralları",2],["TYT Türkçe","Noktalama",2],["TYT Türkçe","Sözcük Türleri",2],["TYT Türkçe","Fiil – Ek Fiil – Fiilimsi",1],["TYT Türkçe","Cümlenin Ögeleri",1],["TYT Türkçe","Cümle Türleri",1],["TYT Türkçe","Anlatım Bozukluğu",1],["TYT Matematik","Temel Kavramlar",2],["TYT Matematik","Sayı Basamakları",1],["TYT Matematik","Bölme – Bölünebilme",1],["TYT Matematik","EBOB – EKOK",1],["TYT Matematik","Rasyonel Sayılar",1],["TYT Matematik","Basit Eşitsizlikler",1],["TYT Matematik","Mutlak Değer",1],["TYT Matematik","Üslü Sayılar",1],["TYT Matematik","Köklü Sayılar",1],["TYT Matematik","Çarpanlara Ayırma",1],["TYT Matematik","Oran – Orantı",1],["TYT Matematik","Denklem Çözme",1],["TYT Matematik","Problemler",12],["TYT Matematik","Kümeler",1],["TYT Matematik","Mantık",1],["TYT Matematik","Fonksiyonlar",1],["TYT Matematik","Polinomlar",1],["TYT Matematik","Permütasyon – Kombinasyon – Olasılık",2],["TYT Matematik","Veri – İstatistik",1],["TYT Geometri","Açılar ve Açı Kenar Bağıntıları",1],["TYT Geometri","Özel üçgenler",null],["TYT Geometri","Üçgende Alan",null],["TYT Geometri","Üçgende Benzerlik",null],["TYT Geometri","Açıortay Kenarortay",null],["TYT Geometri","Çokgenler ve Dörtgenler",2],["TYT Geometri","Çember ve Daire",1],["TYT Geometri","Analitik Geometri",1],["TYT Geometri","Katı Cisimler",1],["TYT Tarih","Tarih Bilimi ve İlk Uygarlıklar",1],["TYT Tarih","İlk Türk Devletleri",1],["TYT Tarih","İslam ve Türk-İslam Tarihi",1],["TYT Tarih","Osmanlı Tarihi",1],["TYT Tarih","Kurtuluş Savaşı",1],["TYT Tarih","Atatürk İlke ve İnkılapları",1],["TYT Coğrafya","Doğa ve İnsan, Harita Bilgisi",1],["TYT Coğrafya","İklim",1],["TYT Coğrafya","Yer Şekilleri",1],["TYT Coğrafya","Nüfus ve Yerleşme",1],["TYT Coğrafya","Ekonomik Faaliyetler",1],["TYT Coğrafya","Bölgeler, Doğal Afetler",1],["TYT Felsefe","Felsefeye Giriş",1],["TYT Felsefe","Bilgi – Varlık – Ahlak Felsefesi",2],["TYT Felsefe","Sanat – Din – Siyaset – Bilim Felsefesi",2],["TYT Din","İnanç ve İbadet",2],["TYT Din","Ahlak ve Değerler",2],["TYT Din","Hz. Muhammed ve Din Anlayışları",1],["TYT Fizik","Fizik Bilimine Giriş, Madde",1],["TYT Fizik","Hareket ve Kuvvet",2],["TYT Fizik","İş – Güç – Enerji",1],["TYT Fizik","Isı ve Sıcaklık",1],["TYT Fizik","Elektrik",1],["TYT Fizik","Dalgalar, Optik",1],["TYT Kimya","Kimya Bilimi, Atom",2],["TYT Kimya","Periyodik Sistem",1],["TYT Kimya","Kimyasal Türler Arası Etkileşim",1],["TYT Kimya","Maddenin Halleri",1],["TYT Kimya","Karışımlar, Asit-Baz-Tuz",2],["TYT Biyoloji","Canlıların Ortak Özellikleri",1],["TYT Biyoloji","Hücre",2],["TYT Biyoloji","Canlıların Sınıflandırılması",1],["TYT Biyoloji","Kalıtım",1],["TYT Biyoloji","Ekosistem",1],["AYT Matematik","Fonksiyonlar (ileri)",2],["AYT Matematik","Polinomlar",1],["AYT Matematik","2. Dereceden Denklemler",1],["AYT Matematik","Karmaşık Sayılar",1],["AYT Matematik","Parabol",1],["AYT Matematik","Eşitsizlikler",1],["AYT Matematik","Trigonometri",5],["AYT Matematik","Logaritma",3],["AYT Matematik","Diziler",2],["AYT Matematik","Limit – Süreklilik",2],["AYT Matematik","Türev",6],["AYT Matematik","İntegral",5],["AYT Geometri","Üçgen ve Çokgen Tekrarı",2],["AYT Geometri","Çember ve Daire",2],["AYT Geometri","Analitik Geometri",3],["AYT Geometri","Çemberin Analitiği",1],["AYT Geometri","Dönüşüm Geometrisi",1],["AYT Geometri","Katı Cisimler",1],["AYT Edebiyat","Şiir Bilgisi",2],["AYT Edebiyat","Edebi Sanatlar",2],["AYT Edebiyat","İslamiyet Öncesi ve Geçiş Dönemi",1],["AYT Edebiyat","Halk Edebiyatı",2],["AYT Edebiyat","Divan Edebiyatı",3],["AYT Edebiyat","Tanzimat",2],["AYT Edebiyat","Servet-i Fünun ve Fecr-i Âti",2],["AYT Edebiyat","Milli Edebiyat",2],["AYT Edebiyat","Cumhuriyet Dönemi",6],["AYT Edebiyat","Edebi Akımlar",1],["AYT Tarih-1","İlk Türk Devletleri",1],["AYT Tarih-1","Osmanlı Kuruluş – Yükselme",1],["AYT Tarih-1","Osmanlı Duraklama – Dağılma",2],["AYT Tarih-1","20. yy Başlarında Osmanlı",1],["AYT Tarih-1","Kurtuluş Savaşı",1],["AYT Tarih-1","Atatürk Dönemi",2],["AYT Tarih-1","Çağdaş Türk ve Dünya Tarihi",2],["AYT Coğrafya-1","Ekosistem ve Madde Döngüsü",1],["AYT Coğrafya-1","Nüfus Politikaları, Şehirleşme",1],["AYT Coğrafya-1","Türkiye Ekonomisi",2],["AYT Coğrafya-1","Bölgesel Kalkınma Projeleri",1],["AYT Coğrafya-1","Küresel Ortam, Bölgeler ve Ülkeler",1],["TYT Matematik","3d/orijinal/all star",null],["AYT Matematik","3d/orijinal/all star",null]];
 function draw(){
   const svg=document.querySelector("svg.chart");if(!svg)return;
   const e=S.exams.filter(x=>kindOf(x)===S.kind),W=svg.clientWidth||600,H=240,p={l:24,r:28,t:30,b:28},v=e.map(tot);
@@ -312,6 +343,10 @@ document.addEventListener("click",async ev=>{
   if(t.dataset.st&&!t.disabled){const k=S.tasks.find(x=>x.id===t.dataset.st);const ns=(k.status+1)%3;
     await q(sb.rpc("set_task_status",{task_id:k.id,new_status:ns}));k.status=ns;render();return}
   if(t.dataset.deltask){await q(sb.from("tasks").delete().eq("id",t.dataset.deltask));S.tasks=S.tasks.filter(x=>x.id!==t.dataset.deltask);render();return}
+  if(t.dataset.tders){S.tders=t.dataset.tders;render();return}
+  if(t.dataset.tst&&!t.disabled){const k=S.topics.find(x=>x.id===t.dataset.tst),ns=(k.durum+1)%3;await q(sb.rpc("set_topic_status",{topic_id:k.id,new_status:ns}));k.durum=ns;render();return}
+  if(t.dataset.deltop){await q(sb.from("topics").delete().eq("id",t.dataset.deltop));S.topics=S.topics.filter(x=>x.id!==t.dataset.deltop);render();return}
+  if(t.id==="loadTpl"){await q(sb.from("topics").insert(TPL.map(([d,k,n],i)=>({student_id:S.sel,ders:d,konu:k,soru:n,sort:i}))));await loadStudent();toast("Konu listesi yüklendi.");return}
   if(t.dataset.delex){await q(sb.from("exams").delete().eq("id",t.dataset.delex));S.exams=S.exams.filter(x=>x.id!==t.dataset.delex);render();return}
   if(t.dataset.delmem){await q(sb.from("members").delete().eq("user_id",t.dataset.delmem));S.members=S.members.filter(x=>x.user_id!==t.dataset.delmem);render();toast("Erişim kaldırıldı.");return}
   if(t.id==="carry"){const pStart=S.pi!=null?(S.pi>0?S.periods[S.pi-1]:null):addDays(S.week,-7);if(!pStart){toast("Bu ilk hafta, öncesi yok.");return}
@@ -327,7 +362,9 @@ document.addEventListener("input",ev=>{
   if(ev.target.closest("#ef")){let n=0;KIND[S.kind].forEach(([,k])=>{n+=(+$(`e_${k}_d`).value||0)-(+$(`e_${k}_y`).value||0)/4});$("e_live").textContent="Net: "+f(n)}
 });
 document.addEventListener("change",async ev=>{
-  const el=ev.target;if(!el.dataset.day)return;
+  const el=ev.target;
+  if(el.dataset.tid){const v=el.value.trim();await q(sb.from("topics").update({[el.dataset.tf]:v}).eq("id",el.dataset.tid));const k=S.topics.find(x=>x.id===el.dataset.tid);if(k)k[el.dataset.tf]=v;toast("Kaydedildi.");return}
+  if(!el.dataset.day)return;
   const day=el.dataset.day,raw=el.value.trim();
   if(raw===""){await q(sb.from("hours").delete().eq("student_id",S.sel).eq("day",day));delete S.hours[day]}
   else{const v=Math.max(0,Math.min(16,Math.round(+raw*2)/2));await q(sb.from("hours").upsert({student_id:S.sel,day,hours:v}));S.hours[day]=v}
@@ -335,10 +372,11 @@ document.addEventListener("change",async ev=>{
   c.querySelector(".days").replaceWith(fresh.querySelector(".days"));$("h_sub").textContent=fresh.querySelector("#h_sub").textContent;
 });
 document.addEventListener("submit",async ev=>{
-  const id=ev.target.id;if(!["ef","tf","mf","sf"].includes(id))return;ev.preventDefault();
+  const id=ev.target.id;if(!["ef","tf","mf","sf","kf"].includes(id))return;ev.preventDefault();
   try{
   if(id==="ef"){const row={student_id:S.sel,kind:S.kind,date:$("e_d").value,publisher:$("e_p").value.trim()};KIND[S.kind].forEach(([,k])=>{row[k+"_d"]=+$(`e_${k}_d`).value||0;row[k+"_y"]=+$(`e_${k}_y`).value||0});
     await q(sb.from("exams").insert(row));toast("Deneme kaydedildi.")}
+  if(id==="kf"){const mx=Math.max(0,...S.topics.map(x=>x.sort||0));await q(sb.from("topics").insert({student_id:S.sel,ders:S.tders,konu:$("k_k").value.trim(),sort:mx+1}))}
   if(id==="tf"){await q(sb.from("tasks").insert({student_id:S.sel,week_start:S.week,exam:$("t_x").value,ders:$("t_d").value.trim(),konu:$("t_k").value.trim(),kaynak:$("t_s").value.trim()}))}
   if(id==="mf"){await q(sb.rpc("link_member",{p_email:$("m_e").value,p_role:$("m_r").value,p_student:S.sel}));toast("Bağlandı. Artık bu e-postayla giriş yapınca sadece bu öğrenciyi görecek.")}
   if(id==="sf"){const upd={name:$("s_n").value.trim(),cls:$("s_c").value.trim(),since:$("s_s").value.trim(),week_day:+$("s_w").value};S.weekFor=null;await q(sb.from("students").update(upd).eq("id",S.sel));Object.assign(cur(),upd);toast("Kaydedildi.")}
