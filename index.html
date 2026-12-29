@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Koçluk paneli</title>
+<title>Alper Beğli · YKS Koçluk</title>
 <meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -23,6 +23,7 @@ header{background:var(--g);color:#fff;padding:22px 0 0}
 header h1{font-size:clamp(28px,4vw,40px)}
 header p{margin:4px 0 0;color:var(--lime);font-size:15px}
 .ghost{border:1px solid rgba(255,255,255,.4);background:none;color:#fff;border-radius:999px;padding:8px 16px;min-height:44px}
+#share[aria-pressed=true]{background:var(--lime);color:#10241a;border-color:var(--lime)}
 .tabs{display:flex;gap:6px;overflow-x:auto}
 .tabs button{flex:none;border:0;background:rgba(255,255,255,.1);color:#fff;padding:12px 16px;border-radius:12px 12px 0 0;min-height:44px;text-align:left}
 .tabs button[aria-pressed=true]{background:var(--bg);color:var(--ink)}
@@ -115,8 +116,8 @@ input,select{padding:10px;border:1px solid var(--line);border-radius:10px;backgr
 <header>
   <div class="wrap">
     <div class="top">
-      <div><h1>Koçluk paneli</h1><p id="who">Giriş yap</p></div>
-      <button class="ghost" id="logout" hidden>Çıkış</button>
+      <div><h1>Alper Beğli · YKS Koçluk</h1><p id="who">Giriş yap</p></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost" id="share" aria-pressed="false" hidden>Ekran paylaşımı modu</button><button class="ghost" id="logout" hidden>Çıkış</button></div>
     </div>
     <nav class="tabs" id="tabs" aria-label="Öğrenciler"></nav>
   </div>
@@ -178,6 +179,7 @@ if(!SUPABASE_URL||!SUPABASE_ANON_KEY||!window.supabase){$("setup").hidden=false;
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 
 const S={me:null,role:null,students:[],sel:null,week:null,end:null,weekFor:null,periods:[],pi:null,kind:"TYT",topics:[],tders:null,exams:[],tasks:[],hours:{},members:[]};
+try{S.share=localStorage.getItem("share")==="1"}catch(e){}
 const cur=()=>S.students.find(s=>s.id===S.sel);
 const canEdit=()=>S.role==="koc"||S.role==="ogr";
 
@@ -194,7 +196,7 @@ sb.auth.onAuthStateChange((_ev,session)=>{boot(session)});
 
 async function boot(session){
   ["login","nolink","app"].forEach(id=>$(id).hidden=true);$("tabs").innerHTML="";
-  if(!session){$("login").hidden=false;$("logout").hidden=true;$("who").textContent="Giriş yap";return}
+  if(!session){$("share").hidden=true;$("login").hidden=false;$("logout").hidden=true;$("who").textContent="Giriş yap";return}
   $("logout").hidden=false;
   S.me=session.user;
   const m=await q(sb.from("members").select("*").eq("user_id",S.me.id).maybeSingle());
@@ -230,15 +232,16 @@ async function loadStudent(){
 
 // ---------- çizim ----------
 function renderTabs(){
-  const s=cur();
-  $("who").textContent=S.role==="koc"?"Koç · "+S.students.length+" öğrenci":S.role==="ogr"?(s?.name||"")+" · öğrenci":(s?.name||"")+" · veli (sadece görüntüleme)";
-  const list=S.role==="koc"?S.students:(s?[s]:[]);
+  const s=cur(),koc=S.role==="koc",gizli=koc&&S.share&&!!s;
+  $("share").hidden=!koc;$("share").setAttribute("aria-pressed",!!S.share);$("share").textContent=S.share?"Paylaşım modu açık · kapat":"Ekran paylaşımı modu";
+  $("who").textContent=koc?(gizli?s.name:"Koç · "+S.students.length+" öğrenci"):S.role==="ogr"?(s?.name||"")+" · öğrenci":(s?.name||"")+" · veli (sadece görüntüleme)";
+  const list=koc&&!gizli?S.students:(s?[s]:[]);
   $("tabs").innerHTML=list.map(x=>`<button data-sel="${esc(x.id)}" aria-pressed="${x.id===S.sel}"><b>${esc(x.name)}</b><small>${esc(x.cls||"")}</small></button>`).join("")+
-    (S.role==="koc"?`<button class="plus" id="addStu"><b>+ Öğrenci</b><small>yeni ekle</small></button>`:"");
+    (koc&&!gizli?`<button class="plus" id="addStu"><b>+ Öğrenci</b><small>yeni ekle</small></button>`:"");
 }
 function render(){
   const s=cur(),koc=S.role==="koc";
-  $("app").innerHTML=`<div class="grid"><div class="col">${examCard(s)}${taskCard()}</div><div class="col">${hourCard()}${koc?memberCard(s):""}</div></div>${topicCard()}`;
+  $("app").innerHTML=`<div class="grid"><div class="col">${examCard(s)}${taskCard()}</div><div class="col">${hourCard()}${koc&&!S.share?memberCard(s):""}</div></div>${topicCard()}`;
   draw();
 }
 function examCard(s){
@@ -332,6 +335,7 @@ const ro=new ResizeObserver(()=>draw());ro.observe($("app"));
 // ---------- olaylar ----------
 document.addEventListener("click",async ev=>{
   const t=ev.target.closest("button");if(!t)return;
+  if(t.id==="share"){S.share=!S.share;try{localStorage.setItem("share",S.share?"1":"0")}catch(e){}renderTabs();if(S.sel)render();return}
   if(t.dataset.sel){S.sel=t.dataset.sel;await loadStudent();return}
   if(t.dataset.kind){S.kind=t.dataset.kind;render();return}
   if(t.id==="addStu"){
